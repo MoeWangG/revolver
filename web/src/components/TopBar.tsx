@@ -1,4 +1,4 @@
-import { Activity, RefreshCw, Search, Server, Terminal, Radio, Wrench, Layers } from 'lucide-react';
+import { Activity, Brain, RefreshCw, Search, Server, Terminal, Radio, Wrench, Layers } from 'lucide-react';
 import type { BoardSnapshot, ChannelStatus } from '../types';
 
 interface Props {
@@ -12,6 +12,10 @@ interface Props {
   onArchitecture: () => void;
   /** 当前是否已经在架构页：按钮高亮、文案变"返回"。 */
   archOpen: boolean;
+  /** 切到记忆视图（L1–L4）。 */
+  onMemory: () => void;
+  /** 当前是否已经在记忆视图。 */
+  memoryOpen: boolean;
   /** 版本变了但还没看过架构页：入口亮一个小圆点。 */
   hasUpdate: boolean;
   loading: boolean;
@@ -42,6 +46,8 @@ export default function TopBar({
   onTools,
   onArchitecture,
   archOpen,
+  onMemory,
+  memoryOpen,
   hasUpdate,
   loading,
 }: Props): React.ReactElement {
@@ -106,6 +112,18 @@ export default function TopBar({
               </span>
             </div>
           )}
+          <button
+            onClick={onMemory}
+            title={memoryOpen ? '返回看板' : '记忆视图（L1–L4 分块记忆）'}
+            className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12px] transition ${
+              memoryOpen
+                ? 'border-primary/40 bg-primary/10 text-primary'
+                : 'border-line bg-black/[0.03] text-ink-muted hover:border-primary/40 hover:text-ink'
+            }`}
+          >
+            <Brain size={13} />
+            记忆
+          </button>
           <button
             onClick={onArchitecture}
             title={archOpen ? '返回看板' : '架构与版本记录'}

@@ -43,9 +43,11 @@ import {
   isDeletable,
 } from '../src/core/sessions.ts';
 import { deleteMemory, findSuspicious, formatRow, listMemories } from '../src/core/memoryAdmin.ts';
+import { buildBlocksAll, buildBlocksForWaker, type BuildBlocksResult } from '../src/core/blockBuild.ts';
 import { acquireSessionLock } from '../src/core/sessionLock.ts';
 import { isEditable, writeAgentFile } from '../src/core/files.ts';
-import { EDITABLE_FILES } from '../src/types.ts';
+import { EDITABLE_FILES, DEFAULT_SESSION_CONFIG } from '../src/types.ts';
+import { consolidateGoals } from '../src/core/goals.ts';
 import { appendFileSync, existsSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -80,6 +82,8 @@ function printHelp(): void {
   waker cron list                      列出定时任务
   waker tasks [n]                      查看最近任务
   waker memory review [--ns <ns>]      列出记忆库里的可疑条目（可能已过期/碎片）
+  waker blocks build [wakerId] [--limit N] [--resummarize]
+                                       把历史会话抽成 L4 块（摘要 / 目标 / 交付物）
   waker memory rm <id>...              按 id 删除记忆
   waker memory rm --transient --yes    批量删除可疑条目
   waker board [--port 8787]            启动看板与调度器
@@ -434,6 +438,124 @@ async function cmdDoctor(): Promise<void> {
  * 刻意**不做**自动 TTL：记忆一旦入库就会被反复注入后续会话，误删长期记忆的代价
  * 远大于多留几条垃圾。先用"抽取侧约束 + 人工审阅"把问题压住，见 memoryAdmin.ts。
  */
+function printBlockResult(r: BuildBlocksResult): void {
+  console.log(
+    `\n[${r.wakerId}] 会话 ${r.sessions} / 新块 ${r.blocksCreated} / 替换旧块 ${r.blocksReplaced}` +
+      ` / 跳过会话 ${r.sessionsSkipped} / 失败 ${r.failed}`,
+  );
+  console.log(
+    `  切点：规则 ${r.cutByRule} · 模型 ${r.cutByModel} · 判决失败 ${r.judgeFailed}` +
+      `\n  目标 ${r.goals.length} 个：` +
+      r.goals
+        .slice(0, 8)
+        .map((g) => `${g.name}(${g.blocks})`)
+        .join(' · '),
+  );
+  for (const e of r.errors.slice(0, 10)) console.log(`  ✗ ${e}`);
+  if (r.failed) process.exitCode = 1;
+}
+
+/**
+ * 块抽取：把历史会话转成 L4 块（摘要 / 目标 / 交付物）。
+ *
+ * 手动命令先跑通「抽」这一步；在线判定（判 new 就开新块）在对话链路里接，
+ * 不塞进这条命令——否则批量跑历史会顺手改用户的会话指针。
+ */
+async function cmdBlocks(args: string[]): Promise<void> {
+  const sub = args[0];
+
+  // 目标归并：把各块现写的 goalName 收敛成一份清单（全局共享）。
+  if (sub === 'goals') {
+    const rec = loadAllWakers().find((w) => w.def.enabled);
+    if (!rec) {
+      console.log('没有启用的员工');
+      return;
+    }
+    const cfg = rec.def.session?.block ?? DEFAULT_SESSION_CONFIG.block;
+    const r = await consolidateGoals({ cfg, onProgress: (l) => console.log(`  ${l}`) });
+    console.log(`\n目标清单 ${r.goals.length} 条：`);
+    for (const g of r.goals) {
+      console.log(`  ${g.name}${g.aliases.length > 1 ? `（${g.aliases.length} 种说法）` : ''}`);
+    }
+    if (r.unmatched.length) {
+      console.log(`\n未归类 ${r.unmatched.length} 个（保留原样，不硬塞）：\n  ${r.unmatched.slice(0, 12).join(' · ')}`);
+    }
+    return;
+  }
+
+  if (sub !== 'build') {
+    console.log('用法：waker blocks build [wakerId] [--limit N] [--resplit] [--resummarize] [--no-goals]');
+    console.log('      waker blocks goals            把块上的目标名归并成一份清单');
+    console.log('  --resplit     丢弃该会话旧块，按 turn 重新切分（推荐首次全量时用）');
+    console.log('  --resummarize 只重算摘要，区间不动');
+    console.log('  --no-goals    build 完不自动归并目标');
+    console.log('  不给 wakerId = 对所有启用的员工跑一遍');
+    return;
+  }
+
+  const rest = args.slice(1);
+  const plain: string[] = [];
+  for (let i = 0; i < rest.length; i += 1) {
+    const a = rest[i]!;
+    if (a === '--limit' || a === '--gap') {
+      i += 1;
+      continue;
+    }
+    if (a.startsWith('--')) continue;
+    plain.push(a);
+  }
+  const wakerId = plain[0];
+  const limitIdx = args.indexOf('--limit');
+  const limit = limitIdx >= 0 ? Number(args[limitIdx + 1]) || undefined : undefined;
+  const gapIdx = args.indexOf('--gap');
+  const gap = gapIdx >= 0 ? Number(args[gapIdx + 1]) || undefined : undefined;
+  const resummarize = args.includes('--resummarize');
+  const resplit = args.includes('--resplit');
+  const onProgress = (line: string): void => console.log(`  ${line}`);
+
+  if (wakerId) {
+    const r = await buildBlocksForWaker(wakerId, { limit, resplit, resummarize, gapMs: gap, onProgress });
+    printBlockResult(r);
+    if (!args.includes('--no-goals')) await runGoalMerge();
+    return;
+  }
+
+  const all = await buildBlocksAll({ limit, resplit, resummarize, gapMs: gap, onProgress });
+  let created = 0;
+  let replaced = 0;
+  let skipped = 0;
+  let failed = 0;
+  const goalTotal = new Map<string, number>();
+  for (const r of all) {
+    created += r.blocksCreated;
+    replaced += r.blocksReplaced;
+    skipped += r.sessionsSkipped;
+    failed += r.failed;
+    for (const g of r.goals) goalTotal.set(g.name, (goalTotal.get(g.name) ?? 0) + g.blocks);
+    printBlockResult(r);
+  }
+  console.log(
+    `\n合计：新块 ${created} / 替换旧块 ${replaced} / 跳过会话 ${skipped} / 失败 ${failed}` +
+      `\n目标名（未归并前）${goalTotal.size} 个`,
+  );
+  if (!args.includes('--no-goals')) await runGoalMerge();
+}
+
+/** build 完顺手归并目标：一次模型调用，失败只提示，不影响已落库的块。 */
+async function runGoalMerge(): Promise<void> {
+  const rec = loadAllWakers().find((w) => w.def.enabled);
+  if (!rec) return;
+  const cfg = rec.def.session?.block ?? DEFAULT_SESSION_CONFIG.block;
+  try {
+    const r = await consolidateGoals({ cfg, onProgress: (l) => console.log(`  ${l}`) });
+    console.log(`\n目标清单 ${r.goals.length} 条（回填 ${r.blocksUpdated} 块）：`);
+    for (const g of r.goals) console.log(`  ${g.name}`);
+    if (r.unmatched.length) console.log(`  未归类 ${r.unmatched.length} 个（保留原样）`);
+  } catch (e) {
+    console.log(`  ⚠ 目标归并失败（不影响块本身）：${(e as Error)?.message ?? e}`);
+  }
+}
+
 async function cmdMemory(args: string[]): Promise<void> {
   const sub = args[0];
 
@@ -899,6 +1021,9 @@ async function main(): Promise<void> {
       break;
     case 'memory':
       await cmdMemory(rest);
+      break;
+    case 'blocks':
+      await cmdBlocks(rest);
       break;
     case 'board': {
       const portIdx = rest.indexOf('--port');

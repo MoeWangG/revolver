@@ -25,6 +25,21 @@ Every incoming message is scored against every existing conversation: title + su
 
 If the embedding endpoint is down, routing degrades to lexical matching instead of failing. Every decision is logged to `data/routing.jsonl` so you can inspect *why* it switched.
 
+**How the arbiter was picked.** In 34 real "switch session?" questions the user accepted only 2, so the cost is asking too often, not switching too rarely. We replayed 33 real decisions plus 10 trivial sanity pairs through every candidate on the same prompt:
+
+| Arbiter | 10 sanity pairs | False asks suppressed | Latency | Verdict |
+|---|---|---|---|---|
+| **qwen3-4b-instruct-2507** | **10/10** | **21/29** | **0.5s** | default |
+| gemma-4-26b-a4b | 10/10 | 13/24 | 11.6s | accurate, too slow |
+| laya (previous) | 5/10 | 0/29 | 0.05s | encoder; swapping two options flips the answer |
+| qwythos-9b | never finished | — | 57–73s | reasoning model, ~1 min per call |
+| qwen3.5-0.8b | 6/10 | 12/29 | 0.17s | coin flip |
+
+13 prompt variants were tested too: the only useful change was **telling it the current session name** (16 → 21 suppressed); rules, few-shot examples and "think first" all made it worse.
+
+> Only 2 positives exist in the sample, so treat these as direction, not significance. Data and reproduction: [`docs/话题判定-模型实验.md`](docs/话题判定-模型实验.md).
+> Override with `WAKER_ARBITER_MODEL` / `WAKER_ARBITER_API` (`systemone` for encoders like laya, `chat` for instruction models).
+
 → [`src/core/topicRouter.ts`](src/core/topicRouter.ts:1) · [`src/core/semanticRoute.ts`](src/core/semanticRoute.ts:1) · [`src/core/topicArbiter.ts`](src/core/topicArbiter.ts:1)
 
 ### 2. Feishu-native, not "Feishu notifications"

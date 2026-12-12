@@ -192,6 +192,11 @@ function normalize(
    * 实际永远用 DEFAULT_ARBITER_CONFIG（laya）。换模型时踩过一次——以为改了配置，其实没生效。
    */
   const rawArbiter = (rawSession.arbiter ?? {}) as Record<string, unknown>;
+  /**
+   * 切块模型配置。同样必须进白名单：`SessionConfig.block` 有默认值，
+   * 漏解析的话 waker.yaml 里写了也不生效（arbiter 踩过同一个坑）。
+   */
+  const rawBlock = (rawSession.block ?? {}) as Record<string, unknown>;
   const session: SessionConfig = {
     mode: sessionMode,
     idleSplitHours:
@@ -223,13 +228,15 @@ function normalize(
           ? rawArbiter.baseUrl.trim()
           : 'http://127.0.0.1:1234/v1',
       model:
-        typeof rawArbiter.model === 'string' && rawArbiter.model.trim() ? rawArbiter.model.trim() : 'laya',
+        typeof rawArbiter.model === 'string' && rawArbiter.model.trim()
+          ? rawArbiter.model.trim()
+          : 'qwen3-4b-instruct-2507',
       timeoutMs: num(rawArbiter.timeoutMs, 6000, 500, 30000),
-      // auto = 先 systemone 后退 chat；换了指令模型必须显式写 chat，否则会先打 systemone 再超时
+      // 默认 chat：缺省模型是指令模型。配 laya 这类决策模型必须显式写 systemone。
       api:
         rawArbiter.api === 'chat' || rawArbiter.api === 'systemone'
           ? rawArbiter.api
-          : 'auto',
+          : 'chat',
       // 影子模型：只落日志。默认关；开了之后主模型仍是对用户可见的那一个。
       shadow: (() => {
         const rawShadow = (rawArbiter.shadow ?? {}) as Record<string, unknown>;
@@ -264,6 +271,22 @@ function normalize(
       continueThreshold: dec(rawSemantic.continueThreshold, 0.58, 0.2, 0.95),
       switchThreshold: dec(rawSemantic.switchThreshold, 0.6, 0.3, 0.99),
       unrelatedThreshold: dec(rawSemantic.unrelatedThreshold, 0.45, 0.05, 0.8),
+    },
+    // 切块/摘要默认走本机 gemma。默认**不常驻**：26B 与嵌入模型抢 32GB 内存。
+    block: {
+      enabled: rawBlock.enabled !== false,
+      baseUrl:
+        typeof rawBlock.baseUrl === 'string' && rawBlock.baseUrl.trim()
+          ? rawBlock.baseUrl.trim()
+          : 'http://127.0.0.1:1234/v1',
+      model:
+        typeof rawBlock.model === 'string' && rawBlock.model.trim()
+          ? rawBlock.model.trim()
+          : 'gemma-4-26b-a4b-it-mlx',
+      timeoutMs: num(rawBlock.timeoutMs, 60000, 3000, 180000),
+      minConfidence: dec(rawBlock.minConfidence, 0.6, 0.3, 0.95),
+      keepLoaded: rawBlock.keepLoaded === true,
+      summaryChars: num(rawBlock.summaryChars, 200, 80, 600),
     },
   };
 
