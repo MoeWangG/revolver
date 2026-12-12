@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1256" width="1280" height="1256" role="img" aria-label="一轮对话的运行逻辑：消息进来后如何判定话题、装配上下文、执行并记账">
+  <defs>
+    <marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#C9BEB2"/>
+    </marker>
+  </defs>
+
+  <rect width="1280" height="1256" fill="#FBF9F6"/>
+
+  <text x="64" y="76" font-family="'Songti SC','Noto Serif SC',Georgia,serif" font-size="40" font-weight="600" fill="#1F1C18">一轮对话，发生了什么</text>
+  <text x="64" y="112" font-family="'PingFang SC','Hiragino Sans GB','Helvetica Neue',Arial,sans-serif" font-size="18" fill="#7A736A">从一句话进来到回你，穿过八个环节，外加三件后台一直在跑的事。</text>
+
+  <!-- 竖线 -->
+  <line x1="96" y1="176" x2="96" y2="1204" stroke="#E0D8CE" stroke-width="1.4" stroke-dasharray="4 6"/>
+
+  <!-- 1 -->
+  <circle cx="96" cy="208" r="13" fill="#FFFFFF" stroke="#C9BEB2"/>
+  <text x="96" y="213" text-anchor="middle" font-family="'PingFang SC',sans-serif" font-size="12" fill="#7A736A">1</text>
+  <rect x="128" y="160" width="1088" height="96" rx="12" fill="#FFFFFF" stroke="#E6E1DA"/>
+  <text x="156" y="196" font-family="'PingFang SC','Hiragino Sans GB',sans-serif" font-size="18" font-weight="600" fill="#1F1C18">收到一条消息</text>
+  <text x="156" y="224" font-family="'PingFang SC','Hiragino Sans GB',sans-serif" font-size="14" fill="#7A736A">飞书私聊、飞书群、网页看板、命令行——都走同一条链路，没有两套逻辑。</text>
+  <text x="1188" y="212" text-anchor="end" font-family="'SF Mono',Menlo,Consolas,monospace" font-size="12" fill="#B9AFA3">feishu / web / cli</text>
+
+  <!-- 2 -->
+  <circle cx="96" cy="324" r="13" fill="#FFFFFF" stroke="#C9BEB2"/>
+  <text x="96" y="329" text-anchor="middle" font-family="'PingFang SC',sans-serif" font-size="12" fill="#7A736A">2</text>
+  <rect x="128" y="276" width="1088" height="96" rx="12" fill="#FFFFFF" stroke="#E6E1DA"/>
+  <text x="156" y="312" font-family="'PingFang SC','Hiragino Sans GB',sans-serif" font-size="18" font-weight="600" fill="#1F1C18">先过闸门</text>
+  <text x="156" y="340" font-family="'PingFang SC','Hiragino Sans GB',sans-serif" font-size="14" fill="#7A736A">重复投递、超过 10 分钟的旧事件直接丢弃；同一个会话正在跑就排队，绝不并发出两份答案。</text>
+  <text x="1188" y="328" text-anchor="end" font-family="'SF Mono',Menlo,Consolas,monospace" font-size="12" fill="#B9AFA3">feishu-seen.json</text>
+
+  <!-- 3 -->
+  <circle cx="96" cy="440" r="13" fill="#FFFFFF" stroke="#C9BEB2"/>
+  <text x="96" y="445" text-anchor="middle" font-family="'PingFang SC',sans-serif" font-size="12" fill="#7A736A">3</text>
+  <rect x="128" y="392" width="1088" height="96" rx="12" fill="#FFFFFF" stroke="#E6E1DA"/>
+  <text x="156" y="428" font-family="'PingFang SC','Hiragino Sans GB',sans-serif" font-size="18" font-weight="600" fill="#1F1C18">判这句话属于哪个话题</text>
+  <text x="156" y="456" font-family="'PingFang SC','Hiragino Sans GB',sans-serif" font-size="14" fill="#7A736A">历史消息早就算成了向量，这里只算这一句；候选是该员工的全部会话，不只是这个窗口见过的。</text>
+  <text x="1188" y="444" text-anchor="end" font-family="'SF Mono',Menlo,Consolas,monospace" font-size="12" fill="#B9AFA3">session-vectors.jsonl</text>
+
+  <!-- 4 -->
+  <circle cx="96" cy="556" r="13" fill="#FFFFFF" stroke="#C9BEB2"/>
+  <text x="96" y="561" text-anchor="middle" font-family="'PingFang SC',sans-serif" font-size="12" fill="#7A736A">4</text>
+  <rect x="128" y="508" width="1088" height="96" rx="12" fill="#FFFFFF" stroke="#E6E1DA"/>
+  <text x="156" y="544" font-family="'PingFang SC','Hiragino Sans GB',sans-serif" font-size="18" font-weight="600" fill="#1F1C18">三个证据叠起来</text>
+  <text x="156" y="572" font-family="'PingFang SC','Hiragino Sans GB',sans-serif" font-size="14" fill="#7A736A">相似度算分 → 几乎逐字命中就直接切；否则小模型仲裁，但它的切换建议必须被语义背书才作数。</text>
+  <text x="1188" y="560" text-anchor="end" font-family="'SF Mono',Menlo,Consolas,monospace" font-size="12" fill="#B9AFA3">routing.jsonl</text>
+
+  <!-- 5 强调 -->
+  <circle cx="96" cy="672" r="13" fill="#C0492B"/>
+  <text x="96" y="677" text-anchor="middle" font-family="'PingFang SC',sans-serif" font-size="12" fill="#FBF9F6">5</text>
+  <rect x="128" y="624" width="1088" height="96" rx="12" fill="#FFFFFF" stroke="#C0492B" stroke-width="1.6"/>
+  <text x="156" y="660" font-family="'PingFang SC','Hiragino Sans GB',sans-serif" font-size="18" font-weight="600" fill="#1F1C18">定去向：切、问、还是留</text>
+  <text x="156" y="688" font-family="'PingFang SC','Hiragino Sans GB',sans-serif" font-size="14" fill="#7A736A">像当前就接着聊；像旧的就问一句「切过去吗」；都不像才开新话题；<tspan fill="#C0492B">置信不足一律不切</tspan>。</text>
+  <text x="1188" y="676" text-anchor="end" font-family="'SF Mono',Menlo,Consolas,monospace" font-size="12" fill="#B9AFA3">conversations.json</text>
+
+  <!-- 6 -->
+  <circle cx="96" cy="788" r="13" fill="#FFFFFF" stroke="#C9BEB2"/>
+  <text x="96" y="793" text-anchor="middle" font-family="'PingFang SC',sans-serif" font-size="12" fill="#7A736A">6</text>
+  <rect x="128" y="740" width="1088" height="96" rx="12" fill="#FFFFFF" stroke="#E6E1DA"/>
+  <text x="156" y="776" font-family="'PingFang SC','Hiragino Sans GB',sans-serif" font-size="18" font-weight="600" fill="#1F1C18">装配上下文</text>
+  <text x="156" y="804" font-family="'PingFang SC','Hiragino Sans GB',sans-serif" font-size="14" fill="#7A736A">身份（预编译好的岗位提示词）· 记忆（上一轮就预取好的几条）· 历史（太长会自动压成纪要）。</text>
+  <text x="1188" y="792" text-anchor="end" font-family="'SF Mono',Menlo,Consolas,monospace" font-size="12" fill="#B9AFA3">policy/‹id›.prompt.md</text>
+
+  <!-- 7 -->
+  <circle cx="96" cy="904" r="13" fill="#FFFFFF" stroke="#C9BEB2"/>
+  <text x="96" y="909" text-anchor="middle" font-family="'PingFang SC',sans-serif" font-size="12" fill="#7A736A">7</text>
+  <rect x="128" y="856" width="1088" height="96" rx="12" fill="#FFFFFF" stroke="#E6E1DA"/>
+  <text x="156" y="892" font-family="'PingFang SC','Hiragino Sans GB',sans-serif" font-size="18" font-weight="600" fill="#1F1C18">调模型，跑工具</text>
+  <text x="156" y="920" font-family="'PingFang SC','Hiragino Sans GB',sans-serif" font-size="14" fill="#7A736A">每个命令、每个目录都先过策略门禁；同一会话严格串行，换到别的进程也一样锁住。</text>
+  <text x="1188" y="908" text-anchor="end" font-family="'SF Mono',Menlo,Consolas,monospace" font-size="12" fill="#B9AFA3">tasks.jsonl</text>
+
+  <!-- 8 -->
+  <circle cx="96" cy="1020" r="13" fill="#FFFFFF" stroke="#C9BEB2"/>
+  <text x="96" y="1025" text-anchor="middle" font-family="'PingFang SC',sans-serif" font-size="12" fill="#7A736A">8</text>
+  <rect x="128" y="972" width="1088" height="96" rx="12" fill="#FFFFFF" stroke="#E6E1DA"/>
+  <text x="156" y="1008" font-family="'PingFang SC','Hiragino Sans GB',sans-serif" font-size="18" font-weight="600" fill="#1F1C18">回复，然后记账</text>
+  <text x="156" y="1036" font-family="'PingFang SC','Hiragino Sans GB',sans-serif" font-size="14" fill="#7A736A">带 Markdown 的回复自动转成飞书卡片；token、耗时、为什么切，全部写进本地账本。</text>
+  <text x="1188" y="1024" text-anchor="end" font-family="'SF Mono',Menlo,Consolas,monospace" font-size="12" fill="#B9AFA3">decisions.jsonl</text>
+
+  <!-- 9 -->
+  <circle cx="96" cy="1136" r="13" fill="#FFFFFF" stroke="#C9BEB2"/>
+  <text x="96" y="1141" text-anchor="middle" font-family="'PingFang SC',sans-serif" font-size="12" fill="#7A736A">9</text>
+  <rect x="128" y="1088" width="1088" height="96" rx="12" fill="#F4EFE8"/>
+  <text x="156" y="1124" font-family="'PingFang SC','Hiragino Sans GB',sans-serif" font-size="18" font-weight="600" fill="#1F1C18">这一轮之外，后台还在做三件事</text>
+  <text x="156" y="1152" font-family="'PingFang SC','Hiragino Sans GB',sans-serif" font-size="14" fill="#7A736A">每 2 轮抽一次记忆 · 闲置时给会话写一张摘要卡 · 切走时把这段对话固化成可召回的一段。</text>
+  <text x="1188" y="1140" text-anchor="end" font-family="'SF Mono',Menlo,Consolas,monospace" font-size="12" fill="#A79E92">episodes.jsonl</text>
+
+  <text x="64" y="1228" font-family="'PingFang SC','Hiragino Sans GB',sans-serif" font-size="12" fill="#A79E92">带附件的消息跳过第 3~5 步，直接落在当前会话——卡片只存文字，切过去图就丢了。</text>
+</svg>
