@@ -153,8 +153,24 @@ else
   fi
 fi
 
-# ---------- ⑧ 第一个员工 ----------
-step "⑧ 第一个员工"
+# ---------- ⑧ 本地模型（话题判定用） ----------
+# 缺模型不会让任何接口报错，只会静默降级：语义召回退回字面匹配、仲裁退回固定阈值。
+# 所以这里主动说清楚，而不是等用户觉得"它好像变笨了"。
+step "⑧ 本地模型（话题判定用，可选）"
+if curl -fsS -m 2 "http://127.0.0.1:1234/v1/models" >/dev/null 2>&1; then
+  if node "$ROOT/scripts/lms-guard.mjs" >/dev/null 2>&1; then
+    ok "嵌入与仲裁模型已就绪"
+  else
+    warn "有模型没就绪，具体缺哪个：node scripts/lms-guard.mjs"
+    warn "缺模型只会让话题判定变钝，不影响聊天；装好后重跑本脚本即可"
+  fi
+else
+  warn "没检测到 LM Studio（127.0.0.1:1234），话题判定会用字面匹配兜底"
+  warn "装好 LM Studio 后运行：node scripts/lms-guard.mjs（它会加载已安装的模型并指出缺哪个）"
+fi
+
+# ---------- ⑨ 第一个员工 ----------
+step "⑨ 第一个员工"
 if [ -d "$ROOT/agents/assistant" ]; then
   ok "agents/assistant 已存在，跳过"
 else
