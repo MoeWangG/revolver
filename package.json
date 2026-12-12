@@ -1,6 +1,6 @@
 {
   "name": "revolver",
-  "version": "2.5.2",
+  "version": "2.5.3",
   "description": "Local, self-hosted AI teammate platform: topic-aware sessions, Feishu-native, built on Pi",
   "type": "module",
   "license": "MIT",
