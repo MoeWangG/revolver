@@ -48,6 +48,7 @@ import { acquireSessionLock } from '../src/core/sessionLock.ts';
 import { isEditable, writeAgentFile } from '../src/core/files.ts';
 import { EDITABLE_FILES, DEFAULT_SESSION_CONFIG } from '../src/types.ts';
 import { consolidateGoals } from '../src/core/goals.ts';
+import { checkModelNeeds, collectModelNeeds, hintOf } from '../src/core/modelHealth.ts';
 import { appendFileSync, existsSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -417,19 +418,50 @@ function cmdCronList(): void {
   }
 }
 
+/** 探一个 OpenAI 兼容端点的模型列表；不可达返回 null（和"缺某个模型"是两种修法）。 */
+async function probeModelIds(baseUrl: string): Promise<Set<string> | null> {
+  try {
+    const r = await fetch(`${baseUrl.replace(/\/+$/, '')}/models`, { signal: AbortSignal.timeout(2500) });
+    if (!r.ok) return null;
+    const body = (await r.json()) as { data?: Array<{ id?: string }> };
+    if (!Array.isArray(body?.data)) return null;
+    return new Set(body.data.map((m) => String(m?.id ?? '')).filter(Boolean));
+  } catch {
+    return null;
+  }
+}
+
 async function cmdDoctor(): Promise<void> {
   const snap = await buildSnapshot();
   const { health } = snap;
+  const recs = loadAllWakers();
   const line = (label: string, ok: boolean, hint: string): void => {
     console.log(`${ok ? '✓' : '✗'} ${label.padEnd(16)} ${ok ? '正常' : hint}`);
   };
   line('pi', health.pi, '未找到 pi 可执行文件，请检查 PATH');
   line('docker', health.docker, '未运行，沙箱将不可用（策略里 sandbox: false 可忽略）');
   line('memory-server', health.memoryServer, '未启动，跨会话记忆不生效（执行 scripts/bootstrap.sh）');
+
+  // 模型缺失不会让任何接口报错，只会静默降级——所以必须在这里显式查一遍。
+  const needs = collectModelNeeds(recs);
+  if (!needs.length) {
+    console.log('· 模型              当前没有员工启用 topic / timeWindow 模式，无需本地模型');
+  } else {
+    const available = new Map<string, Set<string> | null>();
+    for (const url of new Set(needs.map((n) => n.baseUrl))) available.set(url, await probeModelIds(url));
+    for (const c of checkModelNeeds(needs, available)) {
+      const label = c.need.role === 'embedding' ? '嵌入模型' : '仲裁模型';
+      const ok = c.state === 'ok';
+      console.log(`${ok ? '✓' : '✗'} ${label.padEnd(16)} ${ok ? `${c.need.model} 已加载` : hintOf(c)}`);
+    }
+    const bad = checkModelNeeds(needs, available).filter((c) => c.state !== 'ok').length;
+    if (bad) console.log('  （缺模型不会报错，只会让话题判定/召回变钝；装好后重跑 waker doctor）');
+  }
+
   console.log(`\n数据目录：${DATA_DIR}`);
   console.log(`员工目录：${AGENTS_DIR}`);
   console.log(`策略产物：${POLICY_DIR}`);
-  console.log(`员工数量：${loadAllWakers().length}`);
+  console.log(`员工数量：${recs.length}`);
 }
 
 /**

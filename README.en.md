@@ -115,10 +115,19 @@ The demo has two teammates, four conversations and a few todos. It never reads `
 git clone https://github.com/MoeWangG/revolver.git
 cd revolver
 bash scripts/setup.sh         # idempotent; installs `waker` into ~/.local/bin
-waker doctor                  # check node / pi / memory / docker
+waker doctor                  # check node / pi / memory / docker / local models
 waker chat assistant          # interactive (creates agents/assistant on first use)
 waker board --port 8787       # console at http://127.0.0.1:8787
 ```
+
+Topic routing needs two extra local models. **Missing them is silent** — no error, it just gets dumber:
+
+| Model | Used for | If missing |
+|---|---|---|
+| `text-embedding-bge-m3` | semantic recall | falls back to lexical matching; paraphrased topics are lost |
+| `qwen3-4b-instruct-2507` | topic arbiter | falls back to fixed thresholds; fewer switches, no confirmation cards |
+
+After installing LM Studio, run `node scripts/lms-guard.mjs` — it loads what you already have and names what is missing. `waker doctor` flags missing models too. Chat still works without either; only "automatic topic switching" degrades.
 
 ## Use
 

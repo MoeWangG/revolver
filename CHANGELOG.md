@@ -11,6 +11,31 @@
 发版顺序：先改 `package.json` 的 `version`，再在**本文件顶部**加一段。
 版本号与 `package.json` 一致的那一段会在看板上被标成「本版变更」。
 
+## [2.5.2] - 2026-12-12
+
+### 新增
+
+- **`waker doctor` 增加本地模型体检**（[`modelHealth.ts`](src/core/modelHealth.ts)）：按"启用的员工 ×
+  `topic`/`timeWindow` 模式"算出真正会被调用的嵌入与仲裁模型，再对 `/v1/models` 核对；
+  **区分"端点不可达"和"端点通但模型没加载"**——前者是没装 LM Studio，后者是没加载模型，修法不同。
+  `single` 模式的员工不产生需求，不会对着只想要单会话的人刷红字
+- **`scripts/setup.sh` 第 ⑧ 步接入模型检查**：检测到 LM Studio 就跑 `lms-guard`，缺模型时明确说
+  "只会让话题判定变钝，不影响聊天"；没装 LM Studio 时也直说会退化成字面匹配
+- **README（中/英）「关于模型」补一张必需模型表**：`bge-m3` / `qwen3-4b` 各管什么、缺了会怎样
+
+### 修复
+
+- 新装用户此前会停在"看板全绿、但话题判定已静默降级"的状态：语义召回退回字面匹配、
+  仲裁退回固定阈值，界面没有任何提示。现在 `waker doctor` 会直接把缺的模型标出来
+
+### 验收
+
+- `pnpm test` → 25 个测试文件全过（新增 `modelHealth.test.ts` 12 项：模式过滤、去重、
+  端点归一、ok/missing/unknown 三态与提示文案）
+- `npx tsc -p tsconfig.json --noEmit` → 无报错
+- 本机 `node bin/waker.ts doctor` → 嵌入模型、仲裁模型两行均 `已加载`
+- `bash -n scripts/setup.sh` → 语法通过
+
 ## [2.5.1] - 2026-12-12
 
 ### 变更
