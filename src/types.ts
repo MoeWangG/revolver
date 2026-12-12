@@ -178,12 +178,47 @@ export interface SessionConfig {
   /** 语义判定（向量）配置。 */
   semantic: SemanticConfig;
   /**
+   * 切块与块摘要的模型配置。
+   *
+   * 为什么与 arbiter 分开：切块要**低 temperature + 短输出 + 严格 JSON**，
+   * 块摘要要**长上下文 + 更大 max_tokens**，两套参数混用会互相拖累
+   * （m-Mind 把 `chunk_worker` 独立配置就是这个原因）。
+   * 缺省可用：不配也能跑，只是用默认的本地 gemma。
+   */
+  block: BlockConfig;
+  /**
    * 小模型仲裁配置。
    *
    * 向量只负责"从 N 个会话里召回 3~5 个像的"，最终"继续 / 新话题 / 切回哪个"
    * 由这个小模型判。**不配置就退回纯阈值判定**（旧行为），所以它是可选增强。
    */
   arbiter?: ArbiterConfig;
+}
+
+/**
+ * 切块与块摘要的模型配置。
+ *
+ * 独立于 `ArbiterConfig`：切块判决要低 temperature、短输出、严格 JSON；
+ * 块摘要要长上下文、更大 max_tokens。混用一套参数会互相拖累。
+ * 全部字段缺省可用——不配也能跑，只是用默认的本地 gemma。
+ */
+export interface BlockConfig {
+  /** 关掉即不切块、不摘要，只保留手工 `/new` 分块。 */
+  enabled: boolean;
+  /** OpenAI 兼容端点（需带 /v1）。默认本机 LM Studio。 */
+  baseUrl: string;
+  model: string;
+  /** 单次判决/摘要超时。超时一律当 continue——宁可少切，不可误切。 */
+  timeoutMs: number;
+  /** 判决低于它就当 continue（宁可块大，不要碎片）。 */
+  minConfidence: number;
+  /**
+   * 是否让模型常驻。**默认 false**：26B 在 32GB 机器上和嵌入模型抢内存，
+   * 调完即卸更稳；常驻只适合专门切块的独立实例。
+   */
+  keepLoaded: boolean;
+  /** 块摘要的目标字数。 */
+  summaryChars: number;
 }
 
 /**
@@ -204,11 +239,14 @@ export interface ArbiterConfig {
    * 用哪种接口问模型：
    *  - `systemone`：决策模型（如 laya）专用的 `/v1/systemone`，返回**概率**而不是文本；
    *  - `chat`：普通对话小模型，走 `/v1/chat/completions`，要求它输出 CONTINUE / NEW / SWITCH n；
-   *  - `auto`（默认）：先试 systemone，不通再退 chat。
+   *  - `auto`：先试 systemone，不通再退 chat。
    *
    * 为什么要有这个开关（2026-11-05 实测）：laya 是 ModernBERT 决策模型，
    * **不对 chat/completions 开放**（那三个端点一律回 "No models loaded"），
    * 早先按对话模型接入，于是仲裁 100% 失败、静默降级，日志里只有一行 fetch failed。
+   *
+   * 2026-12-12 起默认 `chat`：判官换成 qwen3-4b（指令模型）。配 laya 这类决策模型
+   * 必须显式写 `systemone`，否则会拿 chat 接口去问一个没有生成能力的编码器。
    */
   api?: 'systemone' | 'chat' | 'auto';
   /**
@@ -231,19 +269,24 @@ export interface ArbiterConfig {
 }
 
 /**
- * 缺省仲裁配置：laya 约 450MB，常驻后单次判定 0.6~2.8s。
+ * 缺省仲裁配置：`qwen3-4b-instruct-2507`，约 2.3GB，常驻后单次判定 0.4~0.6s。
  *
- * 超时给 6s 而不是 3s：真实 prompt 带会话卡 + 候选列表 + 两轮原文，
- * 比实验室里的短 prompt 长得多（实测 20 条真实模糊带里最长 2.8s）。
- * 卡在 3s 会把"判得出但慢"的样本全变成降级，等于白接。
+ * 为什么不再用 laya（2026-12-12 实测，33 条真实询问 + 10 条合成样本）：
+ *   - laya 是编码器，做"是这件事 / 不是这件事"只有 5/10，把两个选项换序答案就整体翻转；
+ *   - 同一道题给 qwen3-4b，合成样本 10/10，真实样本里 21/29 的误弹被拦掉；
+ *   - gemma-4-26b 精度接近但要 11.6s，qwen3-4b 只要 0.5s。
+ * 细节见 `docs/话题判定-模型实验.md`，实验台 `scripts/laya-prompt-lab.ts`。
+ *
+ * 超时给 6s 而不是 1.5s：LM Studio 空闲会卸载模型，冷启动一次约 7s。
+ * 卡太紧会让"首次请求"整批变成降级；超过 6s 仍按 CONTINUE 处理，不误切。
  */
 export const DEFAULT_ARBITER_CONFIG: ArbiterConfig = {
   enabled: true,
   baseUrl: process.env.WAKER_LLM_BASE_URL ?? 'http://127.0.0.1:1234/v1',
-  model: process.env.WAKER_ARBITER_MODEL ?? 'laya',
+  model: process.env.WAKER_ARBITER_MODEL ?? 'qwen3-4b-instruct-2507',
   timeoutMs: 6000,
-  // auto = 先走决策模型的 systemone，不通再退 chat。laya 走前者，换对话小模型走后者。
-  api: (process.env.WAKER_ARBITER_API as ArbiterConfig['api']) ?? 'auto',
+  // qwen3-4b 是对话模型，必须走 chat；配 laya 才用 systemone。
+  api: (process.env.WAKER_ARBITER_API as ArbiterConfig['api']) ?? 'chat',
 };
 
 /**
@@ -318,6 +361,19 @@ export const DEFAULT_SESSION_CONFIG: SessionConfig = {
     continueThreshold: 0.58,
     switchThreshold: 0.6,
     unrelatedThreshold: 0.45,
+  },
+  block: {
+    enabled: true,
+    baseUrl: 'http://127.0.0.1:1234/v1',
+    model: 'gemma-4-26b-a4b-it-mlx',
+    // 26B 在 M5/32GB 上首轮冷加载要十几秒；**块摘要比判决重得多**（41 条会话要 30s+），
+    // 30s 会把长会话直接 abort（实测 "This operation was aborted"）。给到 60s。
+    timeoutMs: 60000,
+    // m-Mind 实测 0.6：再低会把「顺手问一句」切成碎片。
+    minConfidence: 0.6,
+    // 默认不常驻：与嵌入模型抢内存，调完即卸。
+    keepLoaded: false,
+    summaryChars: 200,
   },
 };
 

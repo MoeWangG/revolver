@@ -31,6 +31,11 @@ import {
   isDeletable,
 } from '../core/sessions.ts';
 import { readSessionImage, readSessionMessages, type ChatStep } from '../core/sessionHistory.ts';
+import { closeBlock, findOpenBlock, listBlocks, openBlock } from '../core/blocks.ts';
+import { listMemories } from '../core/memoryAdmin.ts';
+import { openNewChamber } from '../core/conversations.ts';
+import { decideBlockBoundary } from '../core/topicRouter.ts';
+import { dialogueOf } from '../core/episode.ts';
 import { channelManager } from '../channels/manager.ts';
 import { readChannelConfig, writeChannelConfig } from '../core/channelConfig.ts';
 import { llmArgs, runWaker } from '../core/runner.ts';
@@ -170,6 +175,59 @@ export function startGateway(opts: GatewayOptions): void {
 
       // 会话粒度视图：看板主列表用它（不是逐条消息）
       if (method === 'GET' && path === '/api/sessions') return sendJson(res, 200, buildSessionList());
+
+      // 记忆视图（L1–L4）：页面只依赖这一个接口，避免前端拼三个来源。
+      //
+      // L3 现在用**会话卡**当摘要雏形（目标分类在阶段 1），L2 直接读该 bot 的私有记忆条目——
+      // 两者都是真实数据，不是占位。块本身仍是 0（切块器没跑），不拿 session 冒充块。
+      if (method === 'GET' && path === '/api/memory') {
+        const wakerId = url.searchParams.get('wakerId') ?? '';
+        const cards = new Map<string, string>();
+        for (const w of loadAllWakers()) {
+          for (const s of listSessions(w.def.id)) {
+            if (s.cardSummary) cards.set(`${w.def.id}:${s.id}`, s.cardSummary);
+          }
+        }
+        const sessions = buildSessionList().map((s) => ({
+          ...s,
+          cardSummary: cards.get(`${s.wakerId}:${s.sessionId}`) ?? '',
+        }));
+
+        // L2：本 bot 的私有记忆（与召回用的是同一份库，不是另造一套）。
+        // 记忆服务没起不能把整个视图拖挂：给一个原因，页面照常显示其余内容。
+        let l2: Array<{ id: string; content: string; category: string; source: string; createdAt: number }> = [];
+        let l2Error: string | undefined;
+        if (wakerId) {
+          try {
+            const rows = await Promise.race([
+              listMemories({ namespace: wakerId, limit: 30 }),
+              new Promise<never>((_, reject) =>
+                setTimeout(() => reject(new Error('记忆服务 3s 未响应')), 3000),
+              ),
+            ]);
+            l2 = rows.map((m) => ({
+              id: m.id,
+              content: m.content,
+              category: m.category,
+              source: m.source,
+              createdAt: m.createdAt,
+            }));
+          } catch (e) {
+            l2Error = (e as Error)?.message ?? String(e);
+          }
+        }
+
+        return sendJson(res, 200, {
+          generatedAt: new Date().toISOString(),
+          wakers: loadAllWakers()
+            .filter((w) => w.def.enabled)
+            .map((w) => ({ id: w.def.id, name: w.def.name, role: w.def.role })),
+          sessions,
+          blocks: wakerId ? listBlocks(wakerId) : [],
+          l2,
+          l2Error,
+        });
+      }
 
       // —— 待办：人类任务与 agent 任务是同一种对象 ——
       if (method === 'GET' && path === '/api/todos') {
@@ -327,7 +385,7 @@ export function startGateway(opts: GatewayOptions): void {
           return sendJson(res, 400, { error: '缺少 wakerId 或 message' });
         }
         const wakerId = body.wakerId.trim();
-        const session = body.fresh ? createSession(wakerId) : resolveSession(wakerId, body.sessionId);
+        let session = body.fresh ? createSession(wakerId) : resolveSession(wakerId, body.sessionId);
 
         // 网页也算一个"窗口"：记下现在对着哪个会话，切换到别的会话时才拍得出离场快照。
         // 不能等前端点切换——用户切过去不发消息，就没有"离开"这件事；
@@ -363,6 +421,41 @@ export function startGateway(opts: GatewayOptions): void {
         const label = attachItems.map((a) => a.name?.trim() || a.id).join('、');
         const prompt = attachIds.length ? `${text}\n\n【附件：${label}】` : text;
 
+        /**
+         * 块边界判定：这句话是继续当前块，还是该开新块。
+         *
+         * 判 new 才建新 pi session —— 与"用户点 /new"是同一个动作，只是触发者从人变成了规则：
+         * 先看零成本信号（空闲 ≥8h 且词面完全不重合），模糊带交给 `decideBlockBoundary`。
+         * `fresh: true` 表示用户明确要新会话，不再重复判。
+         */
+        let blockRotated = false;
+        if (!body.fresh) {
+          const recent = readSessionMessages(wakerId, session.id, 8).filter(
+            (m) => (m.role === 'user' || m.role === 'assistant') && m.text.trim(),
+          );
+          const decision = decideBlockBoundary({
+            message: prompt,
+            now: Date.now(),
+            active: {
+              sessionId: session.id,
+              title: session.name,
+              lastActiveAt: session.lastActiveAt,
+              sample: recent.map((m) => m.text),
+            },
+          });
+          if (decision.action === 'new') {
+            const opened = openNewChamber(wakerId, `web:${wakerId}`);
+            const prev = findOpenBlock(wakerId);
+            if (prev && prev.sessionId !== opened.session.id) {
+              // 旧块定稿：区间按有效对话数截断，摘要留给后台补
+              closeBlock(prev.id, { covered: dialogueOf(wakerId, prev.sessionId).length });
+            }
+            session = opened.session;
+            openBlock({ wakerId, sessionId: session.id, piSessionId: session.piSessionId });
+            blockRotated = true;
+          }
+        }
+
         try {
           const task = await runWaker({
             wakerId,
@@ -392,6 +485,8 @@ export function startGateway(opts: GatewayOptions): void {
             taskId: task.taskId,
             sessionId: session.id,
             sessionName: session.name,
+            /** 这一轮被判为新块并开了新 session。前端据此切到新会话并提示。 */
+            blockRotated,
           });
         } catch (e) {
           return sendJson(res, 400, { error: (e as Error)?.message ?? String(e) });

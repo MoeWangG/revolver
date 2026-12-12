@@ -13,6 +13,7 @@ import AgentEditorDialog from './components/AgentEditorDialog';
 import AgentChatDialog from './components/AgentChatDialog';
 import ToolsDialog from './components/ToolsDialog';
 import ArchitecturePage from './components/ArchitecturePage';
+import MemoryPage from './components/MemoryPage';
 import {
   fetchBoard,
   fetchChannels,
@@ -33,9 +34,10 @@ const POLL_MS = 5000;
 /** 使用统计要扫 pi 会话文件，刷新频率放宽。 */
 const USAGE_POLL_MS = 30000;
 
-/** 顶层视图。只有两个，不值得引路由库——hash 就够。 */
-type View = 'board' | 'architecture';
+/** 顶层视图。三个，仍不值得引路由库——hash 就够。 */
+type View = 'board' | 'architecture' | 'memory';
 const ARCH_HASH = '#/architecture';
+const MEMORY_HASH = '#/memory';
 
 /**
  * hash → 视图。
@@ -44,7 +46,9 @@ const ARCH_HASH = '#/architecture';
  * 这三种情况下"我在哪一页"都还成立，且不需要网关额外做路由。
  */
 function readView(): View {
-  return window.location.hash === ARCH_HASH ? 'architecture' : 'board';
+  if (window.location.hash === ARCH_HASH) return 'architecture';
+  if (window.location.hash === MEMORY_HASH) return 'memory';
+  return 'board';
 }
 
 export default function App(): React.ReactElement {
@@ -128,6 +132,12 @@ export default function App(): React.ReactElement {
     window.location.hash = ARCH_HASH;
   }, []);
   const closeArchitecture = useCallback((): void => {
+    window.location.hash = '#/';
+  }, []);
+  const openMemory = useCallback((): void => {
+    window.location.hash = MEMORY_HASH;
+  }, []);
+  const closeMemory = useCallback((): void => {
     window.location.hash = '#/';
   }, []);
 
@@ -344,10 +354,15 @@ export default function App(): React.ReactElement {
         onTools={() => setToolsOpen(true)}
         onArchitecture={view === 'architecture' ? closeArchitecture : openArchitecture}
         archOpen={view === 'architecture'}
+        onMemory={view === 'memory' ? closeMemory : openMemory}
+        memoryOpen={view === 'memory'}
         hasUpdate={hasUpdate}
         loading={loading}
       />
 
+      {view === 'memory' ? (
+        <MemoryPage />
+      ) : (
       <main className="flex flex-col gap-3 px-4 pb-8 pt-[68px] md:flex-row">
         <WakerRail
           wakers={snapshot?.wakers ?? []}
@@ -414,6 +429,7 @@ export default function App(): React.ReactElement {
           </div>
         </section>
       </main>
+      )}
 
       {error && (
         <div className="fixed left-1/2 top-16 z-50 -translate-x-1/2 rounded-lg border border-state-bad/40 bg-state-bad/10 px-3 py-2 text-[12px] text-state-bad">

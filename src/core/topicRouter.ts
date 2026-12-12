@@ -223,6 +223,101 @@ export function decideRoute(input: RouteInput): RouteDecision {
   };
 }
 
+/**
+ * 块边界判定：这句是继续当前 L4 块，还是该开新块。
+ *
+ * 与 `decideRoute` 的区别是**只有两个选项**：没有「切回第 3 个会话」。
+ * 旧块不再靠切换上下文进入视野，而是靠召回注入（`blockSearch`），所以这里不需要
+ * 候选集、不需要 5 选 1 的仲裁模型——那 500ms 是纯浪费。
+ *
+ * 判定顺序沿用 fail-open：**只有「停了够久」且「完全不像」才自动开新块**。
+ * 误继续只是块大一点（召回还有机会救回来），误开新块会让上下文断掉、用户觉得它忘了刚才。
+ * 显式 `/new` 走 `forceNew`，优先级最高，判定只负责记账。
+ */
+export type BoundaryAction = 'continue' | 'new';
+
+export interface BoundaryConfig {
+  /** 超过这么多小时没动过，才考虑「这是新的一件事」。0 = 关闭时间信号。 */
+  idleSplitHours: number;
+  /** 与当前块代表文本重合到它就直接继续（宁可块大，不要碎片）。 */
+  continueThreshold: number;
+  /** 低于它才算「完全不像」；只有它和时间信号同时成立才开新块。 */
+  unrelatedThreshold: number;
+}
+
+export const DEFAULT_BOUNDARY_CONFIG: BoundaryConfig = {
+  idleSplitHours: 8,
+  continueThreshold: 0.12,
+  unrelatedThreshold: 0.04,
+};
+
+export interface BoundaryInput {
+  message: string;
+  /** 当前时间（毫秒），显式传入以便测试。 */
+  now: number;
+  active: RouteSession;
+  /** 显式 `/new`：调用方已经决定了，这里只给出记录用的判定。 */
+  forceNew?: boolean;
+  config?: Partial<BoundaryConfig>;
+}
+
+export interface BoundaryDecision {
+  action: BoundaryAction;
+  confidence: number;
+  signals: RouteSignals;
+  reason: string;
+}
+
+export function decideBlockBoundary(input: BoundaryInput): BoundaryDecision {
+  const cfg: BoundaryConfig = { ...DEFAULT_BOUNDARY_CONFIG, ...(input.config ?? {}) };
+  const msgTok = tokenize(input.message);
+  const activeTok = sessionTokens(input.active);
+  const overlapActive = overlap(msgTok, activeTok);
+  const gapHours = hoursBetween(input.active.lastActiveAt, input.now);
+  const signals: RouteSignals = {
+    gapHours,
+    overlapActive,
+    overlapBest: 0,
+    regime: 'lexical',
+  };
+
+  if (input.forceNew) {
+    return { action: 'new', confidence: 1, signals, reason: '显式 /new' };
+  }
+
+  const idle = cfg.idleSplitHours > 0 && gapHours >= cfg.idleSplitHours;
+  const unrelated = overlapActive < cfg.unrelatedThreshold;
+
+  if (idle && unrelated) {
+    const byTime = clamp01(gapHours / (cfg.idleSplitHours * 2));
+    const byNovelty = clamp01(1 - overlapActive);
+    return {
+      action: 'new',
+      confidence: clamp01(0.4 * byTime + 0.6 * byNovelty),
+      signals,
+      reason: `间隔 ${gapHours.toFixed(1)}h ≥ ${cfg.idleSplitHours}h，且与当前块重合仅 ${overlapActive.toFixed(2)}`,
+    };
+  }
+
+  if (overlapActive >= cfg.continueThreshold) {
+    return {
+      action: 'continue',
+      confidence: clamp01(0.5 + overlapActive),
+      signals,
+      reason: `与当前块重合 ${overlapActive.toFixed(2)} ≥ ${cfg.continueThreshold}`,
+    };
+  }
+
+  // 模糊区：没有足够时间证据就不切。这条路保证「同一轮里连着换话题」也不会被切成碎片——
+  // 碎片由后台的模型判决（阶段 1 的块摘要/切块器）处理，不靠这里猜。
+  return {
+    action: 'continue',
+    confidence: Math.min(clamp01(overlapActive / Math.max(1e-6, cfg.continueThreshold)) * 0.4 + 0.2, 0.45),
+    signals,
+    reason: `信号不足（重合 ${overlapActive.toFixed(2)}、间隔 ${gapHours.toFixed(1)}h），留在当前块`,
+  };
+}
+
 /** 「这句几乎逐字命中某条旧话题标题」的相似度下限。 */
 export const STRONG_MATCH_SCORE = 0.95;
 /** 且必须比当前会话像这么多，才允许绕过仲裁模型。 */

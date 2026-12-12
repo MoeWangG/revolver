@@ -6,11 +6,11 @@
  *
  * 平台有两处能力寄生在 LM Studio（`http://127.0.0.1:1234/v1`），它们都**不会**因为
  * 服务挂了而报错——只会静默降级，比崩溃更难发现：
- *   1. 话题召回 / 仲裁：`bge-m3` 算余弦，`laya` 走 `/v1/systemone` 决策；
+ *   1. 话题召回 / 仲裁：`bge-m3` 算余弦，`qwen3-4b` 走 chat 做裁决（影子仍是 `laya`）；
  *      两个都不在时，路由退回词面 Jaccard + 固定阈值，"换话题"判断明显变钝。
  *   2. 记忆中心：`embedding.base_url` 指向同一处，嵌入挂了召回就空。
  *
- * 实测过的最坑形态是"LM Studio 进程开着，但 `laya` 是 `not-loaded`"——
+ * 实测过的最坑形态是"LM Studio 进程开着，但模型是 `not-loaded`"——
  * 端口探活 200，看板一切正常，只有仲裁层悄悄退化成阈值判定。
  * 所以判据不能是"端口通"，必须是 `/api/v0/models` 里每个必需模型的 `state === loaded`。
  *
@@ -42,12 +42,20 @@ const BASE = (process.env.WAKER_LLM_BASE_URL ?? 'http://127.0.0.1:1234/v1').repl
  */
 const ROOT = BASE.replace(/\/v1$/, '');
 const EMBED = process.env.WAKER_EMBED_MODEL ?? 'text-embedding-bge-m3';
-const ARBITER = process.env.WAKER_ARBITER_MODEL ?? 'laya';
+/** 主判官：2026-12-12 从 laya 换成 4B 指令模型（依据见 docs/话题判定-模型实验.md）。 */
+const ARBITER = process.env.WAKER_ARBITER_MODEL ?? 'qwen3-4b-instruct-2507';
+/** 影子对照：和主判官跑同一道题，只落日志。缺了不影响问答，所以单独列。 */
+const SHADOW = process.env.WAKER_ARBITER_SHADOW_MODEL ?? 'laya';
 
-/** 必需模型 → 缺失时的下载来源（gguf 仓库；`lms get` 会挑默认量化）。可用环境变量改。 */
+/**
+ * 必需模型 → 缺失时的下载来源（gguf 仓库；`lms get` 会挑默认量化）。
+ * `repo` 留空表示"本机没装就只报告、不自动下载"：主判官是社区模型，
+ * 各家机器装的量化不同，硬编码一个仓库反而会下错东西。
+ */
 const REQUIRED = [
   { key: EMBED, repo: process.env.WAKER_EMBED_REPO ?? 'gpustack/bge-m3-GGUF' },
-  { key: ARBITER, repo: process.env.WAKER_ARBITER_REPO ?? 'ggml-org/Laya-GGUF' },
+  { key: ARBITER, repo: process.env.WAKER_ARBITER_REPO || undefined },
+  { key: SHADOW, repo: process.env.WAKER_ARBITER_SHADOW_REPO ?? 'ggml-org/Laya-GGUF' },
 ];
 
 const LOCK = join(homedir(), '.waker', 'lms-guard.lock');
@@ -158,6 +166,11 @@ async function main() {
     let bad = 0;
     for (const { key, repo } of REQUIRED) {
       if (!models.has(key)) {
+        if (!repo) {
+          log(`缺模型 ${key}，且没有配置下载来源：请在 LM Studio 里装好，或设 WAKER_ARBITER_REPO`);
+          bad++;
+          continue;
+        }
         // 下载是最贵的一步：网络不通时每 5 分钟卡 10 分钟毫无意义，
         // 失败后 30 分钟内不再重试，日志里留明原因。
         const recent = failedRecently();

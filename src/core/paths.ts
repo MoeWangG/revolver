@@ -56,6 +56,22 @@ export const ROUTING_LOG = join(DATA_DIR, 'routing.jsonl');
  */
 export const EPISODES_FILE = join(DATA_DIR, 'episodes.jsonl');
 /**
+ * L4 块表（JSONL 追加写）。
+ *
+ * 与 sessions.json 分开存：sessions 是「pi 的上下文容器」，blocks 是「记忆单元」。
+ * 两者通常 1:1，但判错时一个 session 里会切出多个逻辑块，块还带摘要/向量/目标归属，
+ * 混进 sessions.json 会让那个文件每次补摘要都被整篇重写。
+ */
+export const BLOCKS_FILE = join(DATA_DIR, 'blocks.jsonl');
+/**
+ * L3 目标清单。
+ *
+ * 为什么要有这份文件：块摘要会给每个块现写一个目标名，20 个块就有 20 个名字，
+ * 页面按名字分组等于没分组。m-Mind 的教训是三次自动聚类都失败（P@5 47%），
+ * 最后改成"分类到固定清单"——判错只错一段，清单本身稳定。
+ */
+export const GOALS_FILE = join(DATA_DIR, 'goals.json');
+/**
  * 决策账本：**一次推荐从"判了什么"到"用户点了什么、最后落在哪"的完整闭环**。
  *
  * 与 `routing.jsonl` 的区别：那边是"判定瞬间的快照"（只回答为什么切/没切）；

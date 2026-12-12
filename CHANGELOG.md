@@ -11,6 +11,124 @@
 发版顺序：先改 `package.json` 的 `version`，再在**本文件顶部**加一段。
 版本号与 `package.json` 一致的那一段会在看板上被标成「本版变更」。
 
+## [2.5.1] - 2026-12-12
+
+### 变更
+
+- **话题裁决模型：`laya` → `qwen3-4b-instruct-2507`**（`session.arbiter.api: chat`，约 2.3GB，
+  常驻后单次 0.4~0.6s）。依据：33 条真实询问 + 10 条合成样本，同一道题 4B **10/10**、
+  laya **5/10**；真实负例 29 次里 4B 拦下 **21 次**、laya 一次没拦住；
+  `gemma-4-26b` 精度接近但要 **11.6s**，无法放进发送前等待
+- **默认值同步**：`DEFAULT_ARBITER_CONFIG` 与 `registry` 的缺省模型改为 4B、默认 `api: chat`。
+  配 laya 这类决策模型必须显式写 `api: systemone`，否则会拿 chat 接口去问一个没有生成能力的编码器
+- **提示词刻意不改**：实验里唯一有效的是"带上当前会话名"，而生产 prompt 本来就带
+  `当前会话：《…》` + 最近两轮；加判定规则、加示例、让它先思考都更差（18 / 13 / 11 次拦截）
+- **`lms-guard` 同时守护三个模型**：`bge-m3`、主判官 `qwen3-4b`、影子 `laya`；
+  主判官缺失时只报告不自动下载（社区量化版本不统一，可用 `WAKER_ARBITER_REPO` 指定来源）
+
+### 新增
+
+- **实验台 [`laya-prompt-lab.ts`](scripts/laya-prompt-lab.ts)**：13 种问法 × 多个模型，
+  复用 `decisions.jsonl` 的用户点击做标签、从 pi 会话原文还原"最近两轮"，可随时重跑
+- **文档 [`话题判定-模型实验.md`](docs/话题判定-模型实验.md)**：样本口径、模型与提示词对照表、
+  取舍（少打扰 73% vs 误杀一半正确切换）与复现命令
+
+### 验收
+
+- `pnpm test` → 24 个测试文件全部通过（退出码 0）
+- `npx tsc -p tsconfig.json --noEmit` → 无报错
+- `node --experimental-strip-types scripts/arbiter-live.ts chat` → 生效配置为
+  `model=qwen3-4b-instruct-2507, api=chat`；4 条探针依次 `continue / continue / new / new`，
+  耗时 0.3~0.6s（冷启动首条 3.4s）；影子 laya 在同一条"你把这些做到吧"上判 `switch`，
+  与实验里"laya 不可靠"的结论一致
+- 实验台（同一 prompt，仅换模型）：`--api chat --model qwen3-4b-instruct-2507 --only 7`
+  → 合成 10/10、负例拦住 21/29、正例放过 1/2、延迟 0.45s
+
+## [2.5.0] - 2026-11-27
+
+### 新增
+
+- **记忆视图（`#/memory`）**：7 个功能区一次落地 —— ① 顶部 L1 独立入口 ② bots 列表
+  ③ L2 折叠卡与 L3 列表同列 ④ L4 当前块对话 ⑦ L2/L3 状态提示 ⑤ 交付物清单 ⑥ 交付物详情；
+  交付物两栏并排、中间可拖。入口在顶栏「记忆」。
+- **视图内可直接对话**：底部输入框走看板已有的 `POST /api/talk`（与网页聊天窗同一条链路），
+  Enter 发送、Shift+Enter 换行；同步等模型期间按钮禁用并显示「回答中」，不给一个看起来卡住的界面。
+- **L2 / L3 / 交付物全部接真实数据**：
+  - L2 = 该 bot 的私有记忆条目（折叠显示条数，点开看内容 + 分类 + 时间）；
+  - L3 = **L4 块列表**：目标名 + 块摘要 + 状态 + 交付物数，点开加载该块原文；
+  - 交付物 = 各块的 `deliverables`，点一条看所属目标 / 产出 bot / 块 id，并能「跳到这个块」；
+  - 没有被抽成块的会话单独归在「未切块的历史会话」下，**不拿 session 冒充块**。
+- **`GET /api/memory`**：页面只依赖这一个接口，一次返回 wakers / sessions / blocks，
+  避免前端拼三个来源。`blocks` 现在常为空数组（切块器在阶段 1）。
+- **L4 块表 [`blocks.ts`](src/core/blocks.ts)**：`wakerId`（召回硬边界）/ `goalId` /
+  `sessionId + [from, covered)` 区间 / `summary` / `vec` / `deliverables` / `visibility:'private'`。
+  JSONL 只追加、按 id 后写覆盖、坏行跳过；`rotateBlock()` 是「判 new → 关旧开新」的唯一落点。
+- **切块判决 [`blockChunker.ts`](src/core/blockChunker.ts)**：提示词、JSON 解析（含正则兜底与
+  `degraded` 标记）、置信度收敛（低于 0.6 一律 continue）。
+- **`decideBlockBoundary()`**：话题判定从「继续 / 切回 / 新话题」压成 `continue | new` 二分类，
+  只有「停够久 + 完全不像」才自动开新块，显式 `/new` 优先。
+- **`session.block` 模型角色**：默认本地 `gemma-4-26b-a4b-it-mlx`，temp 0、`minConfidence 0.6`、
+  **默认不常驻**（26B 与嵌入模型抢 32GB 内存，调完即卸）。
+- **标定探针 [`block-boundary-probe.ts`](scripts/block-boundary-probe.ts)**：真实会话 12 条样本，
+  先预检模型再跑，统计 JSON 可解析率 / 正负样本 / p50。
+- **块抽取 [`blockSummary.ts`](src/core/blockSummary.ts) + [`blockBuild.ts`](src/core/blockBuild.ts)**：
+  一次调用同时产出 `summary` / `goal_name` / `deliverables`。模型**先探活**——被 LM Studio 卸载时
+  自动 `lms load` 再重试一次（`{"error":"Model is unloaded."}` 是实测遇到的静默失败）；解析不了就抛错，
+  **绝不返回空摘要冒充成功**。上下文按「头 3 条 + 尾部填满」预算裁剪，长会话不会整段塞给 26B。
+- **`waker blocks build [wakerId] [--limit N] [--resplit] [--resummarize]`**：把历史会话抽成 L4 块。
+  串行、块间歇 120ms（LM Studio 单进程）、可重跑；`--resplit` 丢弃旧块重新切分。
+- **turn 级切块（不再「一个会话一个块」）**：一个会话里常混着几件事，按会话切出来的目标必然偏。
+  现在按 m-Mind 切片 v2 的口径逐条判：只在 user turn 前切、空闲 ≥30min 是强切点、
+  当前块 <600 字不判、>6000 字无条件切、其余才调模型（置信度 <0.6 一律不切）；
+  切完再把过短的中间段并回前一段（实测 41 条的会话切出过 `[13,15)` 这种 2 条碎段）。
+- **目标清单 [`goals.ts`](src/core/goals.ts) + `waker blocks goals`**：块摘要给每个块**现写**目标名，
+  163 块就有 162 个名字，页面按名字分组等于没分组。现在分批（每批 15 个）把同义说法归并成
+  `data/goals.json`，再按清单回填每个块的 `goalId` + 规范名。**只合同一件事，不硬凑数量**——
+  实测 162 个名字里 113 个确实各自独立，硬压成 20 条只会错。
+- **在线判 new**：`POST /api/talk` 每条消息先过 `decideBlockBoundary`（显式 /new 与空闲超时优先，
+  模糊带才调模型）；判 new 才 `openNewChamber` + `closeBlock(旧)` + `openBlock(新)`，
+  响应带回 `blockRotated`，页面提示「已开新块」。
+
+### 验收
+
+> 记忆视图的验收截图含真实会话内容，**未随仓库发布**；界面可用 `bash scripts/demo.sh` 在本地复现。
+
+- `node --experimental-strip-types tests/blocks.test.ts` → **59 通过 / 0 失败**（含坏行、幂等、wakerId 隔离）
+- `npx tsc -p tsconfig.json --noEmit`（根与 web）→ 无报错；`npm test` → 退出码 0
+- 标定（gemma-4-26b-a4b-it-mlx）：JSON 可解析 **12/12**，正样本 continue **5/6**，
+  负样本 cut **5/6**，延迟 **p50 1535ms / p90 3000ms**
+- `GET /api/memory?wakerId=Public-Opinion` → 200：25 个会话 / 17 个带会话卡 / **L2 30 条** / 无 l2Error
+- `POST /api/talk`（记忆视图同一条链路）→ `status: success`，`result: "收到"`，`sessionId: default`
+- **全量 turn 级重切（历史数据）**：24 个会话 → **163 块**（chat 145 / Sharing 10 /
+  Public-Opinion 7 / assistant 1），**163/163 有摘要**，**区间问题 0**
+  （每段连续、不重叠、从 0 起；段长中位 6 条 / 最大 20 / 最小 2）
+- **目标归并**：162 个零散目标名 → **130 条清单**，其中 **15 个目标合并了多种说法**
+  （如「完成树莓派系统烧录、环境配置与代码部署」合了 4 种说法）；**162/163 块挂上 goalId**，
+  1 个未归类保留原样
+- **交付物 393 条**（每条带所属目标），**142 块有向量** / 21 块无向量（embed 失败按设计留空）
+- `node --experimental-strip-types tests/blocks.test.ts` → **60 通过 / 0 失败**
+  （新增「同会话不同区间 = 新块」用例，turn 级切块依赖这条）
+- `npm test` 退出码 0；根与 web 两端 `tsc --noEmit` 无报错
+- 截图 7/7 标注：① L1 入口 ② bots ③ L2 私有记忆（30 条）④ L3 目标分组 ⑤ 交付物清单
+  ⑥ 交付物详情 ⑦ 输入框
+- 抓到的两个真问题：块摘要 30s 超时把 41 条会话 abort（提到 60s 后 0 失败）；
+  目标归并一次喂 162 个名字必超时 → 改分批，且每批 30 个时输出被 `max_tokens` 截断
+  （5/6 批"无法解析"）→ 降到每批 15 个 + 1200 tokens 后全部成功
+
+### 已知限制
+
+- **目标偏多**：130 条清单里 113 条只有 1 个块——这是数据本身的形态（大多数会话是一次性任务），
+  不是归并失败；代价是页面按目标分组时，大量单块目标排在后半段
+- **未归类 1 个**：`通过 scp 将树莓派上的数据与诊断文件` 保留原名，没有硬塞进某个目标
+- **在线判 new 只在网页端生效**：飞书入口仍走老的 `topicRouter`，还没接 `decideBlockBoundary`
+- **召回还没接**：块已有向量（142/163），但 `block_search` / `block_expand` 还没注册给 pi，
+  所以问「上次那个方案怎么做的」仍靠会话历史，不是块召回
+- 21 个块没有向量（embed 失败按设计留空，绝不写 hash 垃圾向量）
+- 标定的正负样本是**粗标注**，剩余 1~2 条错例人工复核后是标注噪声；要收紧必须先补人工 golden set
+- 26B 会被 LM Studio 在内存压力下卸载（`{"error":"Model is unloaded."}`），
+  块抽取已自动 `lms load` 并重试；**不能把这种失败静默当成 continue**
+- 记忆库的 `created_at` 是 **Unix 秒**，当毫秒用会显示成 1970 年（这版已在前端换算）
+
 ## [2.4.0] - 2026-11-11
 
 ### 新增
